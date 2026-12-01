@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/olekukonko/tablewriter"
+	"github.com/olekukonko/tablewriter/renderer"
+	"github.com/olekukonko/tablewriter/tw"
 	"github.com/spf13/cobra"
 
 	"github.com/francescocitti/go-escalation-check/internal/escalation"
@@ -137,54 +139,67 @@ func runScan(cmd *cobra.Command, args []string) error {
 }
 
 func printTable(findings []escalation.Finding) {
-	table := tablewriter.NewWriter(os.Stdout)
-	table.SetHeader([]string{"Principal", "Kind", "Technique", "MITRE", "Severity"})
-	table.SetBorder(true)
-	table.SetRowLine(false)
-	table.SetAutoWrapText(true)
-	table.SetColWidth(42)
-	table.SetHeaderColor(
-		tablewriter.Colors{tablewriter.Bold},
-		tablewriter.Colors{tablewriter.Bold},
-		tablewriter.Colors{tablewriter.Bold},
-		tablewriter.Colors{tablewriter.Bold},
-		tablewriter.Colors{tablewriter.Bold},
+	table := tablewriter.NewTable(os.Stdout,
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Symbols: tw.NewSymbols(tw.StyleASCII),
+		})),
+		// wrap long technique names; 44 includes the cell padding (42 of text)
+		tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(2, 44)),
+		tablewriter.WithRowAutoWrap(tw.WrapNormal),
+		// headers are already upper case; auto format would also upper case the ANSI codes
+		tablewriter.WithHeaderAutoFormat(tw.Off),
+	)
+	table.Header(
+		ansi("PRINCIPAL", ansiBold),
+		ansi("KIND", ansiBold),
+		ansi("TECHNIQUE", ansiBold),
+		ansi("MITRE", ansiBold),
+		ansi("SEVERITY", ansiBold),
 	)
 
 	for _, f := range findings {
 		sevColor := severityColor(f.Severity)
-		table.Rich(
-			[]string{
-				f.PrincipalName,
-				f.PrincipalKind,
-				f.Technique.Name,
-				f.MITRE.SubtechniqueID,
-				strings.ToUpper(f.Severity),
-			},
-			[]tablewriter.Colors{
-				{tablewriter.Bold},
-				{tablewriter.FgCyanColor},
-				{},
-				{tablewriter.FgBlueColor},
-				{sevColor, tablewriter.Bold},
-			},
-		)
+		if err := table.Append([]string{
+			ansi(f.PrincipalName, ansiBold),
+			ansi(f.PrincipalKind, ansiCyan),
+			f.Technique.Name,
+			ansi(f.MITRE.SubtechniqueID, ansiBlue),
+			ansi(strings.ToUpper(f.Severity), sevColor, ansiBold),
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "table: %v\n", err)
+		}
 	}
 
-	table.Render()
+	if err := table.Render(); err != nil {
+		fmt.Fprintf(os.Stderr, "table: %v\n", err)
+	}
 	fmt.Printf("\n%d finding(s) across %d principal(s)\n", len(findings), uniquePrincipals(findings))
 }
 
-func severityColor(sev string) int {
+// ANSI SGR codes used to colour the table cells.
+const (
+	ansiBold   = "1"
+	ansiRed    = "31"
+	ansiYellow = "33"
+	ansiBlue   = "34"
+	ansiCyan   = "36"
+	ansiWhite  = "37"
+)
+
+func ansi(s string, codes ...string) string {
+	return "\x1b[" + strings.Join(codes, ";") + "m" + s + "\x1b[0m"
+}
+
+func severityColor(sev string) string {
 	switch sev {
 	case "critical":
-		return tablewriter.FgRedColor
+		return ansiRed
 	case "high":
-		return tablewriter.FgYellowColor
+		return ansiYellow
 	case "medium":
-		return tablewriter.FgCyanColor
+		return ansiCyan
 	default:
-		return tablewriter.FgWhiteColor
+		return ansiWhite
 	}
 }
 
